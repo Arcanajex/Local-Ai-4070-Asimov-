@@ -74,12 +74,13 @@ jobs:
             throw "Expected Windows PowerShell 5.1 (shell: powershell). Got $($PSVersionTable.PSEdition) $version."
           }
           $queue = Join-Path (Get-Location) 'scripts\queue.ps1'
-          $help = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $queue '-?' | Out-String
-          if ($LASTEXITCODE -ne 0) {
-            throw "queue.ps1 -? exited with $LASTEXITCODE"
-          }
+          # powershell.exe -File script.ps1 -? exits 0, but under -NonInteractive
+          # the help is written through the host, so a captured pipeline is empty.
+          # Get-Help parses the same file and returns comment-based help on the
+          # pipeline. It does not start a queue.
+          $help = Get-Help -Name $queue -Full | Out-String -Width 200
           if ($help -notmatch 'MaxHoursPerTask') {
-            throw "queue.ps1 -? did not show help.`n$help"
+            throw "queue.ps1 help did not mention MaxHoursPerTask (length $($help.Length))."
           }
           Write-Host $help
       - uses: actions/setup-python@v5
