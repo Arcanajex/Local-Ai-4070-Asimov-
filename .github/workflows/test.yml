@@ -25,6 +25,63 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Parse PowerShell scripts with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $PSVersionTable.PSVersion
+          Write-Host "Host: $($PSVersionTable.PSEdition) $version"
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $version.Major -ne 5) {
+            throw "Expected Windows PowerShell 5.1 (shell: powershell). Got $($PSVersionTable.PSEdition) $version."
+          }
+          $files = @(Get-ChildItem -LiteralPath . -Recurse -File | Where-Object { $_.Extension -eq '.ps1' })
+          if ($files.Count -eq 0) {
+            throw 'No .ps1 files found.'
+          }
+          $failed = $false
+          foreach ($file in $files) {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              $file.FullName,
+              [ref]$tokens,
+              [ref]$parseErrors)
+            $found = @()
+            if ($null -ne $parseErrors) {
+              $found = @($parseErrors)
+            }
+            if ($found.Count -gt 0) {
+              $failed = $true
+              foreach ($parseError in $found) {
+                $line = $parseError.Extent.StartLineNumber
+                $column = $parseError.Extent.StartColumnNumber
+                Write-Host ("{0}:{1}:{2} {3}" -f $file.FullName, $line, $column, $parseError.Message)
+              }
+            } else {
+              Write-Host "OK $($file.FullName)"
+            }
+          }
+          if ($failed) {
+            throw 'PowerShell 5.1 parse failed.'
+          }
+          Write-Host "Parsed $($files.Count) scripts with Windows PowerShell $version."
+      - name: Show queue.ps1 help on Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $PSVersionTable.PSVersion
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $version.Major -ne 5) {
+            throw "Expected Windows PowerShell 5.1 (shell: powershell). Got $($PSVersionTable.PSEdition) $version."
+          }
+          $queue = Join-Path (Get-Location) 'scripts\queue.ps1'
+          $help = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $queue '-?' | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            throw "queue.ps1 -? exited with $LASTEXITCODE"
+          }
+          if ($help -notmatch 'MaxHoursPerTask') {
+            throw "queue.ps1 -? did not show help.`n$help"
+          }
+          Write-Host $help
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

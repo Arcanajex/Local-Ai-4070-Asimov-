@@ -245,7 +245,7 @@ try {
         '--project', $projectPath,
         '--profile', $Profile,
         '--base-url', $base,
-        '--max-hours-per-task', "$MaxHoursPerTask",
+        '--max-hours-per-task', "$MaxHoursPerTask"
     )
     if ($PSBoundParameters.ContainsKey('WatchdogMinutes')) {
         $agentArgs += @('--watchdog-minutes', "$WatchdogMinutes")
