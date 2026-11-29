@@ -586,7 +586,7 @@ python -m local_agent eval --mock --only off-by-one
 
 `eval --mock` does not load a model. It checks that each fixture under `evals/` fails its hidden checker on the starter tree and passes on the reference solution. `python -m local_agent eval --profile quality` runs those tasks against a server you already started and writes `runtime/evals/scoreboard-*.json`. `--only name` runs one fixture. Live evals are not part of CI.
 
-GitHub Actions runs the unit tests, the mock smoke, and `eval --mock` on Ubuntu. The PowerShell scripts are checked for balanced braces and for `ErrorActionPreference = 'Stop'`. They are not executed in CI. Run `.\scripts\smoke-test.ps1` once on the laptop after setup.
+GitHub Actions runs the unit tests, the mock smoke, and `eval --mock` on Ubuntu and Windows. The Windows job also parses every `.ps1` with Windows PowerShell 5.1 and loads `queue.ps1` help, without executing the scripts. The unit tests check the scripts for balanced braces and `ErrorActionPreference = 'Stop'`. Run `.\scripts\smoke-test.ps1` once on the laptop after setup.
 
 Useful module entry points, which the scripts call:
 

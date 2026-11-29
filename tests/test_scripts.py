@@ -1,8 +1,9 @@
 """Static checks for the PowerShell entry points.
 
-The scripts themselves run on Windows PowerShell 5.1. CI does not assume
-pwsh is installed, so this test checks the invariants a parser would:
-balanced braces, fail-fast, and the commands the README tells the user to run.
+The scripts themselves run on Windows PowerShell 5.1. The Windows CI job
+parses every .ps1 with that engine. These tests cover the invariants that
+do not need Windows: balanced braces, fail-fast, and the commands the
+README tells the user to run.
 """
 
 from __future__ import annotations
