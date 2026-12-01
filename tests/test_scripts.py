@@ -21,6 +21,7 @@ SCRIPTS = [
     "queue.ps1",
     "stop-queue.ps1",
     "smoke-test.ps1",
+    "ab-compare.ps1",
     "lib.ps1",
 ]
 
@@ -82,6 +83,14 @@ def test_tune_spawns_llama_server_with_json_args_in_the_environment():
     assert "split_json_args" in text
     assert "env=env" in text
     assert '# env {key}={value}' in text
+
+
+def test_ab_compare_script_restarts_through_start_server():
+    text = (repo_root() / "scripts" / "ab-compare.ps1").read_text(encoding="utf-8")
+    assert "start-server.ps1" in text
+    assert "-RestartOnly" in text
+    assert "local_agent" in text and "ab-compare" in text
+    assert "Set-StrictMode -Version Latest" in text
 
 
 def test_setup_refuses_wsl_and_downloads_both_cuda_zips():

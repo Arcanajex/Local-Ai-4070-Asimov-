@@ -241,6 +241,40 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--output-dir", type=Path)
     evaluate.set_defaults(func=_eval)
 
+    compare = sub.add_parser(
+        "ab-compare",
+        help="Run one task folder on two profiles from the same base commit and write a comparison.",
+    )
+    compare.add_argument("--task-dir", required=True, type=Path)
+    compare.add_argument("--project", required=True, type=Path)
+    compare.add_argument("--base", required=True, help="Commit both profiles start from. A branch name is resolved once.")
+    compare.add_argument(
+        "--profiles",
+        required=True,
+        help="Comma-separated profile names. Example: quality,distill",
+    )
+    compare.add_argument("--log-dir", type=Path, help="Report directory. Default: runtime/logs/ab-<time>.")
+    compare.add_argument("--base-url")
+    compare.add_argument("--max-hours-per-task", type=float, default=8.0)
+    compare.add_argument("--max-iterations", type=int, default=6)
+    compare.add_argument("--retries", type=int, default=1)
+    compare.add_argument("--port", type=int, default=0, help="Listen port for the switched llama-server. 0 uses the profile port.")
+    compare.add_argument("--install-dir", type=Path, help="Runtime directory forwarded to scripts/ab-compare.ps1.")
+    compare.add_argument("--test-first", action="store_true")
+    compare.add_argument("--no-test-first", action="store_true")
+    compare.add_argument("--no-strict", action="store_true")
+    compare.add_argument(
+        "--stop-on-failure",
+        action="store_true",
+        help="Stop a profile's queue at the first failed task. The default runs every task.",
+    )
+    compare.add_argument(
+        "--no-start-server",
+        action="store_true",
+        help="Do not restart llama-server between profiles. The Windows script restarts by default.",
+    )
+    compare.set_defaults(func=_ab_compare)
+
     smoke = sub.add_parser("smoke", help="Run the built-in sample task.")
     smoke.add_argument("--mock", action="store_true", help="Scripted client, no GPU and no server.")
     smoke.add_argument("--live", action="store_true", help="Real llama-server, throwaway git repo.")
@@ -562,6 +596,63 @@ def _eval(args: argparse.Namespace) -> int:
     )
     print(json.dumps(board.summary()))
     return 0 if board.ok else 1
+
+
+def _ab_compare(args: argparse.Namespace) -> int:
+    from local_agent.abcompare import restart_llama_server, run_ab_compare
+
+    try:
+        test_first = _test_first_flag(args)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    names = [part.strip() for part in str(args.profiles).split(",") if part.strip()]
+    port = args.port or None
+    base_url = args.base_url
+    if port and not base_url:
+        base_url = f"http://127.0.0.1:{port}"
+    restart = None
+    if not args.no_start_server and len(names) >= 2:
+        if port is None:
+            ports = {get_profile(name).port for name in names}
+            hosts = {get_profile(name).host for name in names}
+            if len(ports) != 1 or len(hosts) != 1:
+                print(
+                    "error: profiles listen on different addresses. Pass --port so one llama-server is switched.",
+                    file=sys.stderr,
+                )
+                return 2
+
+        def restart(name: str) -> None:
+            restart_llama_server(name, port=port, install_dir=args.install_dir)
+
+    report = run_ab_compare(
+        task_dir=args.task_dir,
+        project=args.project,
+        base_commit=args.base,
+        profiles=names,
+        log_dir=args.log_dir,
+        restart_server=restart,
+        base_url=base_url,
+        max_seconds_per_task=args.max_hours_per_task * 3600,
+        max_iterations=args.max_iterations,
+        retries=args.retries,
+        strict=not args.no_strict,
+        test_first=test_first,
+        continue_on_failure=not args.stop_on_failure,
+    )
+    print(
+        json.dumps(
+            {
+                "report": report.get("markdown_path"),
+                "json": report.get("json_path"),
+                "base_commit": report.get("base_commit"),
+                "totals": report.get("totals"),
+            },
+            indent=2,
+        )
+    )
+    return 0
 
 
 def _smoke(args: argparse.Namespace) -> int:

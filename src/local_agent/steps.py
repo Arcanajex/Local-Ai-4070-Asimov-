@@ -15,10 +15,14 @@ DEFAULT_STEP_TURNS = 12
 DEFAULT_STEP_REPLANS = 1
 MAX_STEPS_CAP = 8
 MAX_REPLANS_CAP = 3
-# Two implement-and-fix attempts, then replan. Each attempt gets this many
-# fix rounds after the implement phase before it counts as a failure.
-STEP_ATTEMPTS = 2
-STEP_FIX_ROUNDS = 2
+# Implement-and-fix attempts before a replan, and fix rounds inside one attempt.
+# Task front matter, then AGENTS.md, then the profile. Clamped to 1–5.
+DEFAULT_STEP_ATTEMPTS = 3
+DEFAULT_STEP_FIX_ROUNDS = 3
+STEP_COUNT_CAP = 5
+# Kept for callers that still import the old names. They are the defaults.
+STEP_ATTEMPTS = DEFAULT_STEP_ATTEMPTS
+STEP_FIX_ROUNDS = DEFAULT_STEP_FIX_ROUNDS
 
 _HEADER = re.compile(
     r"^(?:#{1,6}[ \t]*)?(?:step[ \t]+(\d+)\b|(\d+))[.):\-]?[ \t]*(.*)$",
@@ -63,6 +67,8 @@ class StepSettings:
     max_steps: int
     step_turns: int
     replans: int
+    attempts: int = DEFAULT_STEP_ATTEMPTS
+    fix_rounds: int = DEFAULT_STEP_FIX_ROUNDS
 
 
 def resolve_step_settings(
@@ -70,14 +76,19 @@ def resolve_step_settings(
     task_max_steps: int | None,
     task_step_turns: int | None,
     task_replans: int | None,
+    task_attempts: int | None = None,
+    task_fix_rounds: int | None = None,
     *,
     profile_enabled: bool = True,
     profile_max_steps: int = DEFAULT_MAX_STEPS,
     profile_step_turns: int = DEFAULT_STEP_TURNS,
     profile_replans: int = DEFAULT_STEP_REPLANS,
+    profile_attempts: int = DEFAULT_STEP_ATTEMPTS,
+    profile_fix_rounds: int = DEFAULT_STEP_FIX_ROUNDS,
 ) -> StepSettings:
     """Task front matter wins, then the profile. Default on, 6 steps, 12 turns, 1 replan.
 
+    Attempts and fix rounds default to 3 and are clamped to 1–5.
     `apply_project_defaults` copies AGENTS.md onto the task first, so this
     function only has to prefer the task over the profile.
     """
@@ -86,6 +97,8 @@ def resolve_step_settings(
     max_steps = profile_max_steps if task_max_steps is None else int(task_max_steps)
     step_turns = profile_step_turns if task_step_turns is None else int(task_step_turns)
     replans = profile_replans if task_replans is None else int(task_replans)
+    attempts = profile_attempts if task_attempts is None else int(task_attempts)
+    fix_rounds = profile_fix_rounds if task_fix_rounds is None else int(task_fix_rounds)
     if max_steps <= 0:
         max_steps = DEFAULT_MAX_STEPS
     if step_turns <= 0:
@@ -95,7 +108,15 @@ def resolve_step_settings(
         max_steps=max(1, min(int(max_steps), MAX_STEPS_CAP)),
         step_turns=max(1, int(step_turns)),
         replans=max(0, min(int(replans), MAX_REPLANS_CAP)),
+        attempts=_clamp_step_count(attempts),
+        fix_rounds=_clamp_step_count(fix_rounds),
     )
+
+
+def _clamp_step_count(value: int) -> int:
+    """Keep a per-step attempt or fix-round count inside 1–5."""
+
+    return max(1, min(int(value), STEP_COUNT_CAP))
 
 
 def parse_steps(text: str, *, max_steps: int = DEFAULT_MAX_STEPS, index_start: int = 1) -> list[Step]:

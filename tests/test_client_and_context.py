@@ -154,6 +154,13 @@ def test_prompt_budget_grows_with_context_but_stays_capped():
     # 64K would otherwise allow ~49K. The cap keeps the prompt conservative.
     assert prompt_budget(65536, 16384) == PROMPT_BUDGET_CAP
     assert prompt_budget(65536, 24576) == PROMPT_BUDGET_CAP
+    # 32768 prompt + 32768 completion is the whole 65536 window. The 256 margin
+    # clamps that retry below the cap: 65536 - 32768 - 256 = 32512.
+    assert PROMPT_BUDGET_CAP == 32768
+    retry_prompt = prompt_budget(65536, 32768)
+    assert retry_prompt == 65536 - 32768 - 256
+    assert retry_prompt + 32768 + 256 == 65536
+    assert retry_prompt < PROMPT_BUDGET_CAP
     assert prompt_budget(32768, 8192) < PROMPT_BUDGET_CAP
 
 

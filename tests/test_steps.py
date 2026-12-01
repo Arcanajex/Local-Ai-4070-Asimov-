@@ -326,11 +326,16 @@ def test_step_settings_follow_task_then_agents_then_profile(tmp_path):
     assert defaults.max_steps == 6
     assert defaults.step_turns == 12
     assert defaults.replans == 1
+    assert defaults.attempts == 3
+    assert defaults.fix_rounds == 3
+    assert profile.step_attempts == 3
+    assert profile.step_fix_rounds == 3
 
     project = tmp_path / "repo"
     project.mkdir()
     (project / "AGENTS.md").write_text(
-        "---\nsteps: false\nmax_steps: 4\nstep_turns: 9\nstep_replans: 0\n---\n# Agents\n",
+        "---\nsteps: false\nmax_steps: 4\nstep_turns: 9\nstep_replans: 0\n"
+        "step_attempts: 4\nstep_fix_rounds: 2\n---\n# Agents\n",
         encoding="utf-8",
     )
     apply_project_defaults(bare, project)
@@ -339,18 +344,25 @@ def test_step_settings_follow_task_then_agents_then_profile(tmp_path):
         bare.max_steps,
         bare.step_turns,
         bare.step_replans,
+        bare.step_attempts,
+        bare.step_fix_rounds,
         profile_enabled=profile.steps,
         profile_max_steps=profile.max_steps,
         profile_step_turns=profile.step_turns,
         profile_replans=profile.step_replans,
+        profile_attempts=profile.step_attempts,
+        profile_fix_rounds=profile.step_fix_rounds,
     )
     assert from_agents.enabled is False
     assert from_agents.max_steps == 4
     assert from_agents.step_turns == 9
     assert from_agents.replans == 0
+    assert from_agents.attempts == 4
+    assert from_agents.fix_rounds == 2
 
     task = parse_task(
-        "---\nsteps: true\nstep_turns: 3\nmax_steps: 100\nstep_replans: -1\n---\n"
+        "---\nsteps: true\nstep_turns: 3\nmax_steps: 100\nstep_replans: -1\n"
+        "step_attempts: 9\nstep_fix_rounds: 0\n---\n"
         "# Title\n\n## Goal\n\nX\n\n## Acceptance criteria\n\n- y\n\n## Out of scope\n\n- z\n"
     )
     apply_project_defaults(task, project)
@@ -359,23 +371,35 @@ def test_step_settings_follow_task_then_agents_then_profile(tmp_path):
         task.max_steps,
         task.step_turns,
         task.step_replans,
+        task.step_attempts,
+        task.step_fix_rounds,
         profile_enabled=profile.steps,
         profile_max_steps=profile.max_steps,
         profile_step_turns=profile.step_turns,
         profile_replans=profile.step_replans,
+        profile_attempts=profile.step_attempts,
+        profile_fix_rounds=profile.step_fix_rounds,
     )
     assert overridden.enabled is True
     assert overridden.step_turns == 3
     assert overridden.max_steps == 8
     assert overridden.replans == 0
+    assert overridden.attempts == 5
+    assert overridden.fix_rounds == 1
 
     path = tmp_path / "overrides.json"
-    write_override("day", {"steps": False, "step_turns": 7, "max_steps": 2, "step_replans": 3}, path)
+    write_override(
+        "day",
+        {"steps": False, "step_turns": 7, "max_steps": 2, "step_replans": 3, "step_attempts": 5, "step_fix_rounds": 4},
+        path,
+    )
     loaded = get_profile("day", override_path=path)
     assert loaded.steps is False
     assert loaded.step_turns == 7
     assert loaded.max_steps == 2
     assert loaded.step_replans == 3
+    assert loaded.step_attempts == 5
+    assert loaded.step_fix_rounds == 4
 
 
 def test_steps_false_keeps_one_implement_phase(tmp_path):
