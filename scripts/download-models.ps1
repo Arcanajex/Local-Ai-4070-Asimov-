@@ -8,6 +8,9 @@
 
 .EXAMPLE
   .\scripts\download-models.ps1 -Models max
+
+.EXAMPLE
+  .\scripts\download-models.ps1 -Models distill
 #>
 [CmdletBinding()]
 param(

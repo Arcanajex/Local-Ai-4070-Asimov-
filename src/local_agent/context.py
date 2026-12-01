@@ -27,9 +27,11 @@ def estimate_tokens(messages: list[dict[str, Any]]) -> int:
     return total
 
 
-# A 64K context would otherwise allow a ~49K prompt next to a 16K completion.
-# 32K is about a third more than the old ~24K budget on a 40K context, and it
-# still leaves the 24K retry ceiling inside a 64K window.
+# A 64K context would otherwise allow a ~40K prompt next to a 24K completion.
+# 32K is about a third more than the old ~24K budget on a 40K context. The cap
+# stays 32768. A normal quality turn (24576) is still limited by this cap.
+# The retry ceiling is 32768, and 32768 + 32768 is the whole window, so that
+# call is limited by `context - generation - margin` (32512) instead of the cap.
 PROMPT_BUDGET_CAP = 32_768
 
 

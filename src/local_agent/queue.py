@@ -2,7 +2,9 @@
 
 Each file goes through the overnight runner. When tests pass, the agent
 branch is merged with --no-ff back into the branch the project was on when
-the queue started, and the next file starts from that merge. A failure stops
+the queue started, and the next file starts from that merge. Pass
+``merge=False`` to leave those agent branches unmerged and to start every
+task from the same commit. A failure stops
 the queue so a later step cannot build on work that never landed. Pass
 continue_on_failure to keep going from the last successful merge anyway.
 
@@ -362,6 +364,7 @@ def run_queue(
     retries: int = 1,
     test_first: bool | None = None,
     watchdog_minutes: float | None = None,
+    merge: bool = True,
 ) -> QueueResult:
     task_dir = Path(task_dir).resolve()
     project = Path(project).resolve()
@@ -618,28 +621,34 @@ def run_queue(
             and getattr(result, "smoke_passed", True)
             and getattr(result, "verify_passed", True)
         ):
-            try:
-                merge_commit = merge_no_ff(project, base_branch, result.branch) if result.branch else ""
-            except Exception as exc:
-                stored, disposition = _store_failure(path, task_dir, archive=archive)
-                _record(
-                    state,
-                    key,
-                    status="merge_failed",
-                    branch=result.branch,
-                    commit=result.commit,
-                    merge_commit=None,
-                    iterations=result.iterations,
-                    duration=duration,
-                    detail=str(exc),
-                    stored_at=stored,
-                    disposition=disposition,
-                )
-                stopped_on = key
-                stopped_early = True
-                persist(in_progress=True)
+            # A/B runs pass merge=False. The agent branch still exists; it is
+            # not merged, and the next task checks out the same base commit.
+            if not merge:
                 _return_to_base(project, base_branch)
-                break
+                merge_commit = None
+            else:
+                try:
+                    merge_commit = merge_no_ff(project, base_branch, result.branch) if result.branch else ""
+                except Exception as exc:
+                    stored, disposition = _store_failure(path, task_dir, archive=archive)
+                    _record(
+                        state,
+                        key,
+                        status="merge_failed",
+                        branch=result.branch,
+                        commit=result.commit,
+                        merge_commit=None,
+                        iterations=result.iterations,
+                        duration=duration,
+                        detail=str(exc),
+                        stored_at=stored,
+                        disposition=disposition,
+                    )
+                    stopped_on = key
+                    stopped_early = True
+                    persist(in_progress=True)
+                    _return_to_base(project, base_branch)
+                    break
             stored, disposition, detail = _store_success(
                 path,
                 task_dir,

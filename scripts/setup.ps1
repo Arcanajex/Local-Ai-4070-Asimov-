@@ -13,7 +13,8 @@
 .PARAMETER Models
   Profile names from profiles\models.json. The default is the two models
   you actually want on this laptop: quality and day. Add max only if you
-  want the slow dense experiment.
+  want the slow dense experiment. Add distill to download the Qwen3.8
+  distillation used for an A/B against quality.
 
 .PARAMETER Cuda
   12.4 (default, widest driver support on an RTX 4070 Laptop), 13.4, or latest.

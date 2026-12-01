@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
 
-from local_agent.config import get_profile, write_override
+from local_agent.config import Profile, get_profile, write_override
 from local_agent.server_args import build_server_args, format_args, split_json_args
 
 
@@ -27,7 +28,11 @@ def test_quality_profile_matches_checked_gguf():
     assert profile.agent_max_tokens >= 8192
     assert profile.agent_max_tokens_ceiling >= profile.agent_max_tokens
     assert profile.reasoning == "on"
-    assert profile.reasoning_budget == 10240
+    assert profile.reasoning_budget == 16384
+    assert profile.agent_max_tokens == 24576
+    assert profile.agent_max_tokens_ceiling == 32768
+    assert profile.cache_type_k == "q8_0"
+    assert profile.cache_type_v == "q8_0"
     assert profile.preserve_thinking is True
     assert profile.reasoning_replay_turns == 2
     assert profile.temperature == 0.6
@@ -77,7 +82,7 @@ def test_server_args_pin_the_laptop_safe_flags():
     assert _flag(args, "--cache-type-k") == "q8_0"
     assert _flag(args, "--n-cpu-moe") == "34"
     assert _flag(args, "--reasoning") == "on"
-    assert _flag(args, "--reasoning-budget") == "10240"
+    assert _flag(args, "--reasoning-budget") == "16384"
     assert "--jinja" in args
     assert "--n-cpu-ffn" not in args
     assert _flag(args, "--chat-template-kwargs") == '{"preserve_thinking":true}'
@@ -119,7 +124,7 @@ def test_split_json_args_moves_objects_into_llama_env_vars():
 
 
 def test_quality_and_max_launch_with_preserve_thinking_in_the_environment():
-    for name in ("quality", "max"):
+    for name in ("quality", "max", "distill"):
         args = build_server_args(get_profile(name), model_file=Path(f"{name}.gguf"))
         argv, env = split_json_args(args)
         assert "--chat-template-kwargs" not in argv
@@ -159,6 +164,62 @@ def test_overrides_replace_offload_and_reject_typos(tmp_path):
     assert profile.filename == "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
     with pytest.raises(ValueError, match="unknown override"):
         write_override("quality", {"n_cpu_moee": 10}, path)
+
+
+def test_distill_profile_matches_quality_except_the_weights():
+    quality = get_profile("quality")
+    distill = get_profile("distill")
+    assert quality.filename == "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+    assert quality.size_bytes == 22134528992
+    assert distill.repo == "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF"
+    assert distill.filename == "Qwen3.8-35B-A3B-Q4_K_M.gguf"
+    assert distill.size_bytes == 21713462944
+    assert distill.quant == "Q4_K_M"
+    assert distill.optional is True
+    assert distill.block_count == 41
+    assert distill.download_url == (
+        "https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF/resolve/main/"
+        "Qwen3.8-35B-A3B-Q4_K_M.gguf"
+    )
+    assert "196103269085bc54c9b8f49ed21e9f53e1b56b465e8b796c6d8e31e06f63cfa5" in distill.notes
+    identity = {
+        "name",
+        "role",
+        "description",
+        "optional",
+        "repo",
+        "filename",
+        "download_url",
+        "size_bytes",
+        "quant",
+        "block_count",
+        "notes",
+        "expected",
+        "raw",
+    }
+    for item in fields(Profile):
+        if item.name in identity:
+            continue
+        assert getattr(distill, item.name) == getattr(quality, item.name), item.name
+    quality_args = build_server_args(quality, model_file=Path("quality.gguf"))
+    distill_args = build_server_args(distill, model_file=Path("distill.gguf"))
+    assert _without_model(quality_args) == _without_model(distill_args)
+    _argv, env = split_json_args(distill_args)
+    assert env == {"LLAMA_ARG_CHAT_TEMPLATE_KWARGS": '{"preserve_thinking":true}'}
+
+
+def _without_model(args: list[str]) -> list[str]:
+    out: list[str] = []
+    skip = False
+    for token in args:
+        if skip:
+            skip = False
+            continue
+        if token == "--model":
+            skip = True
+            continue
+        out.append(token)
+    return out
 
 
 def test_unknown_profile():

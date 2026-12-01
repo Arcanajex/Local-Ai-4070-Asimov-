@@ -4,7 +4,7 @@ A Windows 11 setup that runs a coding agent entirely on the laptop. [llama.cpp](
 
 Nothing in this repository calls a cloud model API. Model weights are downloaded from Hugging Face and are not committed here.
 
-The agent code is MIT licensed. The models keep their own licenses (Apache 2.0 for the three profiles below).
+The agent code is MIT licensed. The models keep their own licenses (Apache 2.0 for the profiles below).
 
 ## First commands
 
@@ -51,8 +51,8 @@ Plug the laptop in before `setup.ps1` downloads anything large, and leave it plu
 
 This pass is about a run you can leave overnight. Sampling (temperature, top-p, top-k, repeat penalty) is unchanged.
 
-- `quality` context is 65536. `--reasoning-budget` is 10240 so a thinking trace cannot consume the whole 16384 `max_tokens` and come back empty. Both are overridable in `runtime\overrides.json`.
-- The prompt budget is capped at 32768 tokens (it was about 24000 on the old 40K window). The review diff cap is 32000 characters.
+- `quality` and `distill` context is 65536, with `q8_0` KV. `--reasoning-budget` is 16384 so a thinking trace cannot consume the whole 24576 `max_tokens` and come back empty. The retry ceiling is 32768. Both are overridable in `runtime\overrides.json`.
+- The prompt budget cap stays 32768 tokens. A normal 24576-token turn is still limited by that cap. The 32768 retry plus a 32768 prompt would fill the 65536 window, so that retry's prompt is 32512 (context minus the ceiling minus a 256-token margin). The review diff cap is 32000 characters.
 - Qwen profiles send `--chat-template-kwargs {"preserve_thinking":true}` and replay `reasoning_content` for the last 2 assistant turns in a phase. Older reasoning is dropped before tool output is trimmed. `day` (gpt-oss) does not replay reasoning.
 - Optional `smoke_command` runs after the tests. `smoke_mode: launch` starts a GUI or a server, waits (default 6 seconds), treats "still running, no traceback" as a pass, and kills the process tree.
 - `test_first: true` / `--test-first` / `-TestFirst` writes tests first and locks them. Default off: a bad locked test cannot be repaired in the fix loop.
@@ -101,7 +101,7 @@ To install the toolchain without the weights (about 1 GB instead of about 35 GB)
 
 WSL is the wrong place for these models. A community 8 GB bench ([witcheer/local-agentic-coding-bench-8gb-vram-2026-05](https://huggingface.co/datasets/witcheer/local-agentic-coding-bench-8gb-vram-2026-05)) ran out of memory on the 35B MoE model because WSL's RAM cap is smaller than the 32 GB the laptop actually has. `scripts\setup.ps1` refuses to continue when it sees `WSL_DISTRO_NAME`.
 
-Run one model at a time. Both profiles listen on `127.0.0.1:8080`, and an 8 GB card cannot hold two of them.
+Run one model at a time. The profiles listen on `127.0.0.1:8080`, and an 8 GB card cannot hold two of them.
 
 ## Why a small Python harness
 
@@ -125,7 +125,8 @@ Checked on 2026-11-10 against Hugging Face (`x-linked-size`) and the llama.cpp s
 
 | Profile | When to use | Weights | File size | Context | Offload | Generation budget |
 | --- | --- | --- | --- | --- | --- | --- |
-| `quality` | Overnight. Accuracy over speed. | [`unsloth/Qwen3.6-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf` | 22,134,528,992 bytes (22.1 GB) | 65536 | `--n-cpu-moe 34` | 16384, retry 24576, reasoning budget 10240 |
+| `quality` | Overnight. Accuracy over speed. | [`unsloth/Qwen3.6-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf` | 22,134,528,992 bytes (22.1 GB) | 65536 | `--n-cpu-moe 34` | 24576, retry 32768, reasoning budget 16384 |
+| `distill` | A/B against `quality`. Same flags and budgets. | [`empero-ai/Qwen3.8-35B-A3B-Distill-GGUF`](https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF) `Qwen3.8-35B-A3B-Q4_K_M.gguf` | 21,713,462,944 bytes (21.713 GB) | 65536 | `--n-cpu-moe 34` | 24576, retry 32768, reasoning budget 16384 |
 | `day` | Daytime agent loops. The bench's reliable pick. | [`ggml-org/gpt-oss-20b-GGUF`](https://huggingface.co/ggml-org/gpt-oss-20b-GGUF) `gpt-oss-20b-MXFP4.gguf` | 12,109,566,624 bytes (12.1 GB) | 32768 | `--n-cpu-moe 30` | 8192, retry 16384 |
 | `max` | Optional. Dense 27B, slow. | [`ggml-org/Qwen3.8-27B-GGUF`](https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF) `Qwen3.8-27B-Q4_K_M.gguf` | 19,403,684,480 bytes (19.4 GB) | 16384 | `--n-cpu-ffn 64` | 16384, retry 24576 |
 
@@ -153,7 +154,7 @@ These are built by `python -m local_agent server-args` and passed through by `st
 - `--jinja`. Tool calling uses the chat template stored in the GGUF. Current llama-server builds default this on; the flag is still passed.
 - `--flash-attn on` and `--cache-type-k q8_0 --cache-type-v q8_0`. Quantized KV needs flash attention on CUDA.
 - `--batch-size 512 --ubatch-size 512`. A 2048 ubatch is faster and is what the gpt-oss guide uses on larger cards. It also grows the CUDA compute buffer, which is a common OOM on 8 GB.
-- `--reasoning on`. `quality` passes `--reasoning-budget 10240` (llama.cpp b12110: `-1` unrestricted, `0` ends thinking immediately, `N>0` is a token cap) so the trace cannot eat the whole completion. `max` still passes `--reasoning-budget -1`. `day` passes `--reasoning-effort medium`. `max` passes `--reasoning-effort high` rather than the template's `xhigh` default, so a turn can finish inside the token budget. `quality` and `max` set chat-template kwargs to `{"preserve_thinking":true}`. That key is the Qwen template's switch for keeping prior thinking; gpt-oss does not get it. The launcher and the tuner put the JSON in `LLAMA_ARG_CHAT_TEMPLATE_KWARGS` (the name llama.cpp b12110 prints in `--help`) and leave `--chat-template-kwargs` off the command line. If a future llama.cpp build rejects the key, set `"preserve_thinking": false` in `runtime\overrides.json`.
+- `--reasoning on`. `quality` and `distill` pass `--reasoning-budget 16384` (llama.cpp b12110: `-1` unrestricted, `0` ends thinking immediately, `N>0` is a token cap) so the trace cannot eat the whole 24576-token completion. The retry ceiling is 32768. `max` still passes `--reasoning-budget -1`. `day` passes `--reasoning-effort medium`. `max` passes `--reasoning-effort high` rather than the template's `xhigh` default, so a turn can finish inside the token budget. `quality`, `distill`, and `max` set chat-template kwargs to `{"preserve_thinking":true}`. That key is the Qwen template's switch for keeping prior thinking; gpt-oss does not get it. The launcher and the tuner put the JSON in `LLAMA_ARG_CHAT_TEMPLATE_KWARGS` (the name llama.cpp b12110 prints in `--help`) and leave `--chat-template-kwargs` off the command line. If a future llama.cpp build rejects the key, set `"preserve_thinking": false` in `runtime\overrides.json`.
 - Sampling: Qwen profiles use temperature 0.6, top-p 0.95, top-k 20, repeat penalty 1.0. gpt-oss uses temperature 1.0 and top-p 1.0, which is the sampling the model was released with. Repeat penalty above 1.0 tends to damage thinking traces, so it stays at 1.0.
 
 ## Install from scratch on Windows 11
@@ -219,10 +220,41 @@ Other setup switches:
 ## Pick a model
 
 - Use `quality` when the task can run while you sleep and you care about the diff more than the clock. Thinking is on. Turns are long.
+- Use `distill` when you want the same run with the Qwen3.8 distillation instead of Qwen3.6. See [A/B testing a model](#ab-testing-a-model).
 - Use `day` when you are at the machine. It is the configuration that finished the bench's agent tasks on 8 GB, because almost all of the weights are in RAM and VRAM stays near 2 GB.
 - Use `max` when you want to see what a dense 27B does on this laptop and you already have a passing `quality` setup. Expect it to be the slow one.
 
 Stop the server (Ctrl+C in its window) before switching profiles.
+
+## A/B testing a model
+
+`distill` is [empero-ai/Qwen3.8-35B-A3B-Distill](https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill) served with the same flags, 65,536 context, `--n-cpu-moe 34`, `q8_0` KV cache, and harness budgets as `quality`. The weights are [empero-ai/Qwen3.8-35B-A3B-Distill-GGUF](https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF) file `Qwen3.8-35B-A3B-Q4_K_M.gguf`, 21,713,462,944 bytes (21.713 GB, about 20.22 GiB). SHA256 `196103269085bc54c9b8f49ed21e9f53e1b56b465e8b796c6d8e31e06f63cfa5`. Setup does not download it unless you name it.
+
+The GGUF embeds `tokenizer.chat_template`. That template supports Qwen-style tool calls (`<tool_call>`, `<function=...>`, `<parameter=...>`) and `preserve_thinking`, and the generation prompt opens a `<think>` block unless `enable_thinking` is false. It does not use the `{% generation %}` wrapper from the official Qwen3.6 jinja. The file's metadata sampling is temperature 1.0 with top-k 20 and top-p 0.95. The model card and the GGUF README both say to sample at temperature 0.6, top-p 0.95, top-k 20, which is what `quality` already uses, so `distill` does not change sampling. Thinking stays on. The student was trained on 8,192-token traces and may write shorter answers than Qwen3.6. Token budgets stay at the `quality` values so the comparison is the weights.
+
+The GGUF reports 41 blocks: the 40-layer Qwen3.6 stack plus one next-token prediction layer. Ten main layers are full attention, and the extra layer is full attention too. `--n-cpu-moe` stays 34. Re-run the tuner before a long comparison. If the extra KV crowds the 8 GB card, set `"n_cpu_moe": 41` under `distill` in `runtime\overrides.json`.
+
+```powershell
+.\scripts\download-models.ps1 -Models distill
+
+# Same file, if you already use the Hugging Face CLI. Keep this filename.
+hf download empero-ai/Qwen3.8-35B-A3B-Distill-GGUF Qwen3.8-35B-A3B-Q4_K_M.gguf --local-dir runtime\models
+
+.\scripts\tune-n-cpu-moe.ps1 -Profile distill -Check
+
+# Plug in. Restarts llama-server once per profile. Nothing is merged.
+.\scripts\ab-compare.ps1 -TaskDir C:\src\my-app\tasks -Project C:\src\my-app -BaseCommit <sha> -Profiles quality,distill
+```
+
+The comparison checks out a fresh `ab/<profile>-<time>` branch from `-BaseCommit`, runs the queue there with merging turned off, and checks your previous branch back out. Each task starts from that same commit on both profiles. One model is loaded at a time: between profiles the runner stops llama-server and starts the next one with `start-server.ps1`. Agent branches are left in the project so you can read the diffs. Delete them when you are done. The branch you started on is not moved.
+
+The report is `runtime\logs\ab-<time>\ab-compare.md` and `ab-compare.json`. For each task it lists pass or fail, attempt count, fix rounds, `step_fail` and `replan` counts, `api_autolookup` hits, the review verdict, and wall time, then the same totals per profile. The default runs every task even when one fails, so the other profile still has a pair. `-StopOnFailure` stops that profile's queue at the first failure.
+
+```powershell
+python -m local_agent ab-compare --task-dir C:\src\my-app\tasks --project C:\src\my-app --base <sha> --profiles quality,distill --no-start-server
+```
+
+`--no-start-server` runs the queues against a server you already started. On Windows the default restarts via `scripts\ab-compare.ps1 -RestartOnly`, which calls `start-server.ps1`.
 
 ## Tune `--n-cpu-moe`
 
@@ -288,7 +320,7 @@ What it does:
 4. Starts `llama-server` if `/health` is down, and waits up to 20 minutes.
 5. Creates `agent/<task-slug>-YYYYmmdd-HHMM`.
 6. **Plan.** The model may read files. Its plan is saved as `AGENT_PLAN.md`.
-7. **Steps, then implement.** After the plan, the model splits the work into 1–6 small steps (goal, files, one verify command). Each step is its own implement, check, and fix conversation with a fresh prompt: the task summary, a rebuilt repo map, the step list with finished steps marked, and the current step. A step that passes is snapshotted. A step that fails twice is replanned once; if that also fails, the run stops as `step_failed` and rolls back to the last good step. This is on by default (`steps: true`, 6 steps, 12 turns each, 1 replan) because a single 30-turn implement was hitting the turn budget and rewriting large files from memory. A reply that is not a step list falls back to one implement phase. Set `steps: false` on the task, in `AGENTS.md`, or on the profile to keep that single phase.
+7. **Steps, then implement.** After the plan, the model splits the work into 1–6 small steps (goal, files, one verify command). Each step is its own implement, check, and fix conversation with a fresh prompt: the task summary, a rebuilt repo map, the step list with finished steps marked, and the current step. A step that passes is snapshotted. A step gets 3 attempts (`step_attempts`, clamped to 1–5). Each attempt gets 3 fix rounds (`step_fix_rounds`, clamped to 1–5). A step that uses up those attempts is replanned once; if that also fails, the run stops as `step_failed` and rolls back to the last good step. This is on by default (`steps: true`, 6 steps, 12 turns each, 1 replan) because a single 30-turn implement was hitting the turn budget and rewriting large files from memory. A reply that is not a step list falls back to one implement phase. Set `steps: false` on the task, in `AGENTS.md`, or on the profile to keep that single phase.
 8. **Test.** The runner executes the task's `test_command` (default `python -m pytest -q`). On failure it starts a fresh conversation with the failure output and `git status`, and the model edits again. That repeat stops when tests pass, when `-MaxIterations` is hit (default 6), or when `-MaxHours` is hit (default 8). A fresh conversation per failure is deliberate: continuing one transcript is how the bench hit the context limit in the middle of a debug loop. After the tests and the smoke command pass, it runs each `verify_commands` entry (and, when extraction is turned on, backtick commands taken from Acceptance criteria). A failing verify command starts the same kind of fix round as a smoke failure.
 9. **Review.** One call, no tools, with the full change set and the harness check results. New files are included. `git diff` by itself hides them until they are staged, which is what produced an empty review on a repo whose only commit was empty. The prompt includes the build or test command and whether it passed (with counts when the output has them), a short tail of that output, each `must_exist` item, the smoke result and a tail of its output, each verify command with its exit code and an output tail, the files changed since the task base, and the text of those files or a bounded excerpt. The model is told those checks already ran and are authoritative, so it must not ask to run or verify them again. It answers Correctness / Tests / Risks / Verdict and can tag a leftover item `[defect]` or `[verify-only]`. A reply that leaks `<tool_call>` markup or omits a required section is re-prompted twice and is not sent to review-fix. An `accept` or `fix` vote whose open items only ask to run, verify, check, or confirm something the harness already passed is accepted when `review_verify_only_pass` is on (the default). An acceptance line marked `not met` or `unverified` counts as one of those items when its only stated reason is that the harness did not run or execute the check. A real defect, including an ambiguous `not met` line, still rejects. A claim that a file or symbol is missing is dropped when that file or symbol is in the tree.
 10. Writes `AGENT_REPORT.md` and commits it with the code. The committer name stays yours when `git config user.name` and `user.email` are set. If either is missing, the run still commits, prints a message that says so, and uses a one-shot `Local Coding Agent <local-agent@localhost>` for that commit only. Your git config is not changed.
@@ -332,8 +364,10 @@ Optional front matter, all unset by default except the turn budgets and the expl
 | `repo_map_tokens` | `4000` | Token budget for that index (about 4 characters per token). Clamped to 200–6000. |
 | `steps` | `true` | After the plan, split the work into small checked steps. On by default so a multi-file task is not one 30-turn implement. Set `false` for the single implement phase. A breakdown that is not a step list falls back to that phase either way. |
 | `max_steps` | `6` | Cap on the step list. One step is allowed. Clamped to 1–8. |
-| `step_turns` | `12` | Turn budget for each step's implement phase and for each of its fix rounds. The outer fix and review-fix still use `implement_turns`. |
-| `step_replans` | `1` | How many times a step that failed twice may replan the remaining work. `0` stops at the second failure. Clamped to 0–3. |
+| `step_turns` | `12` | Turn budget for each step's implement phase and for each fix round inside that step. The outer fix and review-fix still use `implement_turns`. |
+| `step_attempts` | `3` | How many times a step is implemented before the runner replans or stops. Each attempt includes its own fix rounds. Clamped to 1–5. |
+| `step_fix_rounds` | `3` | Fix rounds after a failed step check, inside one attempt. Clamped to 1–5. |
+| `step_replans` | `1` | How many times a step that used up its attempts may replan the remaining work. `0` stops at that failure. Clamped to 0–3. |
 | `api_lookup` | `true` | Index referenced NuGet packages and expose `lookup_api`. On a CS1061, CS1503, CS0117, CS7036, or similar error, the fix prompt gets the real signatures. Set `false` to turn that off. |
 | `api_lookup_budget` | `1600` | Characters kept from one lookup. Clamped to 200–4000. |
 | `memory_min_available_mb` | `512` | Pause before a task or a step when available physical memory is below this many megabytes. `0` disables this check. |
@@ -363,7 +397,7 @@ A **repo map** is appended after that block, in its own budget, so it does not s
 
 `lookup_api` reads the public API of NuGet packages referenced by `obj/project.assets.json` (or by `PackageReference` when that file is missing). It uses each package's XML docs in the NuGet cache, and the assembly metadata when a package ships no XML file. Results are cached per package version under `runtime/api-index`. A fix or step-fix prompt that contains `CS1061`, `CS1503`, `CS0117`, `CS7036`, or a similar member error gets those signatures injected. The task wins over `AGENTS.md`, which wins over the profile. Lookups are logged as `api_lookup` (the tool) and `api_autolookup` (compiler errors).
 
-Compaction keeps the first user message, so the project context and the one repo map are not dropped when tool output is trimmed. The prompt itself is capped at 32,768 estimated tokens even though the quality context is 65,536, so the completion still has room.
+Compaction keeps the first user message, so the project context and the one repo map are not dropped when tool output is trimmed. The prompt cap stays 32,768 estimated tokens. On `quality` and `distill` a normal turn asks for 24,576 tokens, so the cap is what limits the prompt. The retry ceiling is 32,768. That plus a 32,768 prompt would fill the 65,536 window, so the retry prompt is 32,512: the context, minus the ceiling, minus a 256-token margin.
 
 Write tasks with [docs/TASK_TEMPLATE.md](docs/TASK_TEMPLATE.md). Required headings are `Goal`, `Acceptance criteria`, and `Out of scope`. A non-Python repo must set `test_command`. A Python repo that omits it uses `python -m pytest -q`.
 
@@ -492,11 +526,13 @@ These are not measurements from a Legion 5i. They are the published figures this
 
 **quality.** The witcheer bench (RTX 4060 Ti 8 GB, desktop, May 2026) reported about 35 tok/s and 7.2 GB at `--n-cpu-moe 30`, and about 18 minutes for an easy agent task with thinking off. Thinking on stretched that same task to about 49 minutes. A hard task ran 18 to 87 minutes and was still going when the context or the operator gave up. A 4070 Laptop at the shipped `--n-cpu-moe 34` should be in that same decode band, not in the hundreds of tok/s: the experts are read from DDR5, not from GDDR6. Plan on the 22 GB file being resident, so close browsers and games. Leave the page file enabled. Do not add `--mlock`; pinning the whole file will fail on 32 GB.
 
+**distill.** Same offload, context, and KV cache as `quality`, with a standard Q4_K_M file of 21,713,462,944 bytes (about 20.2 GiB). The GGUF has one extra full-attention block (a next-token prediction layer), so VRAM can sit a little higher than `quality`. Re-run `.\scripts\tune-n-cpu-moe.ps1 -Profile distill` before trusting a long comparison. Not measured on a 4070 laptop.
+
 **day.** The same bench recorded about 1.8 GB of VRAM at `--n-cpu-moe 30` and finished 10/10 agent tasks. Decode is again RAM-bandwidth bound. 12 GB of weights fits next to Windows without much drama. Wall-clock for a multi-file task is still minutes to tens of minutes, because an agent loop is dozens of round trips and each trip pays the CPU expert pass.
 
 **max.** Every token reads a dense 27B feed-forward from RAM. Treat it as an overnight experiment. Context is 16K so the KV cache of its 16 full-attention layers does not crowd the card.
 
-Prefill on a long agent prompt is slower than the decode number. The generation budget on `quality` (up to 24576 tokens) exists so the model can think and still emit a tool call. At a few tens of tokens per second, one turn can be many minutes. The HTTP client waits up to an hour per turn on `quality` and `max`, and 30 minutes on `day`.
+Prefill on a long agent prompt is slower than the decode number. The generation budget on `quality` and `distill` (24576 tokens, one retry at 32768) exists so the model can think and still emit a tool call. At a few tens of tokens per second, one turn can be many minutes. The HTTP client waits up to an hour per turn on `quality`, `distill`, and `max`, and 30 minutes on `day`.
 
 ## Legion, power, and heat
 
@@ -527,8 +563,8 @@ Prefill on a long agent prompt is slower than the decode number. The generation 
 
 **Empty replies, or the agent says the model returned nothing.** This is the thinking-model failure mode. The trace consumed `max_tokens` and `content` is empty. The harness already retries at `agent_max_tokens_ceiling` and then sends one short nudge. If it still happens:
 
-- Confirm the server was started by `start-server.ps1`. A hand-built command with `-n 512` or `--reasoning-budget 0` will empty every turn. The shipped quality budget is 10240, which leaves room under `max_tokens` for the tool call. Raise it in `runtime\overrides.json` only if turns are cut off mid-thought, and keep it under `agent_max_tokens`.
-- In `runtime\overrides.json`, raise `agent_max_tokens` and `agent_max_tokens_ceiling`. Keep their sum under `context` minus a few thousand tokens of prompt.
+- Confirm the server was started by `start-server.ps1`. A hand-built command with `-n 512` or `--reasoning-budget 0` will empty every turn. The shipped quality and distill reasoning budget is 16384, which leaves room under the 24576 `max_tokens` for the tool call. Raise it in `runtime\overrides.json` only if turns are cut off mid-thought, and keep it under `agent_max_tokens`.
+- In `runtime\overrides.json`, raise `agent_max_tokens` and `agent_max_tokens_ceiling`. The prompt budget is the context minus that generation budget minus 256 tokens, and it never exceeds 32768. A ceiling of 32768 on a 65536 context therefore leaves a 32512-token prompt.
 - For a faster daytime loop where you do not need the trace, set `"reasoning": "off"` on `quality`. The bench found thinking off about 2.7x faster on the easy task, and the tool calls still worked. Overnight quality runs should leave reasoning on.
 
 **`context size` / `n_ctx` errors in the server window.** The prompt did not fit. The harness compacts and retries once. If it keeps happening, the task's test output is huge: the runner already truncates what it pastes back, but a profile `context` of 16384 (`max`) will feel cramped. Raise `context` only if `nvidia-smi` shows the headroom, then retune.
@@ -603,6 +639,7 @@ python -m local_agent stop
 python -m local_agent stop --cancel
 python -m local_agent eval --mock
 python -m local_agent eval --profile quality --only tkinter-launch
+python -m local_agent ab-compare --task-dir <tasks> --project <git-repo> --base <sha> --profiles quality,distill --no-start-server
 ```
 
 ## What was not run on an RTX 4070

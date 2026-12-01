@@ -322,11 +322,14 @@ def step_replan_prompt(
     failed: str,
     output: str,
     max_steps: int,
+    attempts: int = 3,
 ) -> str:
     cap = max(1, int(max_steps))
+    count = max(1, int(attempts))
+    noun = "time" if count == 1 else "times"
     mapped = repo_map.strip() or "(no source files to outline)"
     return (
-        "The current step failed twice. Re-plan the remaining steps from the current tree. "
+        f"The current step failed {count} {noun}. Re-plan the remaining steps from the current tree. "
         "Do not edit files. Reply with the new step list only.\n"
         "Completed steps stay done. Do not repeat them. "
         f"Use at most {cap} steps. One step is allowed.\n"

@@ -2,9 +2,10 @@
   "schema_version": 1,
   "verified": {
     "checked_on": "2026-11-10",
+    "distill_gguf_checked_on": "2026-12-01",
     "llama_cpp_version": "0.9.0",
     "llama_cpp_binary_tag": "b12110",
-    "notes": "GGUF filenames and byte sizes were checked with HTTP HEAD against Hugging Face (x-linked-size). llama-server flags were checked against the llama.cpp server README at tag b12110 (the binary release pointed at by the v0.9.0 nightly-tag.txt). Nothing in this file was executed on an RTX 4070. The setup script resolves the latest llama.cpp release instead of pinning b12110."
+    "notes": "GGUF filenames and byte sizes were checked with HTTP HEAD against Hugging Face (x-linked-size). llama-server flags were checked against the llama.cpp server README at tag b12110 (the binary release pointed at by the v0.9.0 nightly-tag.txt). Nothing in this file was executed on an RTX 4070. The setup script resolves the latest llama.cpp release instead of pinning b12110. The distill profile was checked on 2026-12-01: the Hugging Face tree API listed Qwen3.8-35B-A3B-Q4_K_M.gguf at 21713462944 bytes, and the GGUF header (tokenizer.chat_template) was read from the first bytes of that file."
   },
   "hardware_target": {
     "machine": "Lenovo Legion 5i",
@@ -50,7 +51,7 @@
       "n_cpu_moe": 34,
       "tune_candidates": [40, 36, 34, 32, 30],
       "reasoning": "on",
-      "reasoning_budget": 10240,
+      "reasoning_budget": 16384,
       "preserve_thinking": true,
       "reasoning_replay_turns": 2,
       "temperature": 0.6,
@@ -58,8 +59,8 @@
       "top_k": 20,
       "min_p": 0.0,
       "repeat_penalty": 1.0,
-      "agent_max_tokens": 16384,
-      "agent_max_tokens_ceiling": 24576,
+      "agent_max_tokens": 24576,
+      "agent_max_tokens_ceiling": 32768,
       "request_timeout_seconds": 3600,
       "expected": {
         "file_gb_decimal": 22.13,
@@ -67,7 +68,45 @@
         "ram": "The 20.6 GiB file is mmap'd. With most experts on CPU, plan on about 22 GiB resident plus the OS. 32 GB is enough if other large apps are closed and a page file exists. Do not pass --mlock.",
         "speed": "The same bench reported about 35 tok/s decode at n-cpu-moe 30 on a desktop 4060 Ti, and thinking mode made wall-clock time much worse because the model spends tokens on reasoning. A Legion 4070 with n-cpu-moe 34 should land in a similar band, not in the hundreds of tok/s. This was not measured on a 4070 laptop."
       },
-      "notes": "Shipped n-cpu-moe is 34, not the bench's 30, so a laptop display and CUDA context have room under 8 GB. Context is 65536. Run scripts/tune-n-cpu-moe.ps1 -Profile quality again after pulling this change; it writes runtime/overrides.json. A one-shot fit check that does not change the offload is scripts/tune-n-cpu-moe.ps1 -Profile quality -Check. Confirm nvidia-smi memory.used stays about 1 GB under the dedicated total. --fit is off so llama.cpp cannot silently shrink the context. --reasoning-budget 10240 caps the thinking trace so it cannot consume the whole 16384 max_tokens and return an empty content field (llama.cpp b12110: -1 unrestricted, 0 immediate end, N>0 token budget). --n-predict -1 lets the request max_tokens be the cap. preserve_thinking plus reasoning_replay_turns 2 send the last two reasoning_content values back; compaction drops older reasoning first. Repeat penalty stays at 1. Batch 512 keeps the CUDA compute buffer smaller than the 2048 the official gpt-oss guide uses on roomier cards. Sampling (temperature 0.6, top-p 0.95, top-k 20, repeat penalty 1.0) is Qwen's published coding recipe and is unchanged."
+      "notes": "Shipped n-cpu-moe is 34, not the bench's 30, so a laptop display and CUDA context have room under 8 GB. Context is 65536. KV cache stays q8_0. Run scripts/tune-n-cpu-moe.ps1 -Profile quality again after pulling this change; it writes runtime/overrides.json. A one-shot fit check that does not change the offload is scripts/tune-n-cpu-moe.ps1 -Profile quality -Check. Confirm nvidia-smi memory.used stays about 1 GB under the dedicated total. --fit is off so llama.cpp cannot silently shrink the context. --reasoning-budget 16384 caps the thinking trace so it cannot consume the whole 24576 max_tokens and return an empty content field (llama.cpp b12110: -1 unrestricted, 0 immediate end, N>0 token budget). The retry ceiling is 32768. A normal turn still uses the 32768 prompt cap, because 65536 - 24576 - 256 is above that cap. The retry asks for 32768 tokens, and 32768 + 32768 is the whole window, so that retry's prompt is 32512 (context minus the ceiling minus the 256-token margin) instead of the cap. --n-predict -1 lets the request max_tokens be the cap. preserve_thinking plus reasoning_replay_turns 2 send the last two reasoning_content values back; compaction drops older reasoning first. Repeat penalty stays at 1. Batch 512 keeps the CUDA compute buffer smaller than the 2048 the official gpt-oss guide uses on roomier cards. Sampling (temperature 0.6, top-p 0.95, top-k 20, repeat penalty 1.0) is Qwen's published coding recipe and is unchanged."
+    },
+    "distill": {
+      "role": "ab",
+      "optional": true,
+      "description": "Qwen3.8-35B-A3B distill, standard Q4_K_M. Same flags, 65K context, MoE offload, KV cache, and harness budgets as quality, so an A/B compares the weights. Not downloaded unless you name it.",
+      "repo": "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF",
+      "filename": "Qwen3.8-35B-A3B-Q4_K_M.gguf",
+      "download_url": "https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF/resolve/main/Qwen3.8-35B-A3B-Q4_K_M.gguf",
+      "size_bytes": 21713462944,
+      "quant": "Q4_K_M",
+      "architecture": "qwen35moe",
+      "moe": true,
+      "block_count": 41,
+      "total_params_b": 35,
+      "active_params_b": 3,
+      "context": 65536,
+      "n_predict": -1,
+      "n_cpu_moe": 34,
+      "tune_candidates": [40, 36, 34, 32, 30],
+      "reasoning": "on",
+      "reasoning_budget": 16384,
+      "preserve_thinking": true,
+      "reasoning_replay_turns": 2,
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "repeat_penalty": 1.0,
+      "agent_max_tokens": 24576,
+      "agent_max_tokens_ceiling": 32768,
+      "request_timeout_seconds": 3600,
+      "expected": {
+        "file_gb_decimal": 21.71,
+        "vram": "Same offload and KV settings as quality: n-cpu-moe 34, q8_0 KV, context 65536. The file is standard Q4_K_M, about 0.4 GiB smaller than the Unsloth UD-Q4_K_M quality file. The GGUF block_count is 41 (40 layers plus one next-token prediction layer). Ten main layers are full attention, and the extra layer is full attention too, so KV can sit a little higher than quality. Re-run scripts/tune-n-cpu-moe.ps1 -Profile distill. If dedicated VRAM is tight, set n_cpu_moe to 41 in runtime/overrides.json so every block's experts stay in RAM. Not measured on a 4070 laptop.",
+        "ram": "About 20.2 GiB for the mapped file, plus the OS. 32 GB is enough if other large apps are closed and a page file exists. Do not pass --mlock.",
+        "speed": "Same band as quality: experts are read from system RAM, so expect tens of tokens per second, and thinking mode spends tokens before the tool call. The student was trained on 8192-token traces and may write shorter answers than Qwen3.6. Not measured on a 4070 laptop."
+      },
+      "notes": "Checked 2026-12-01. Hugging Face tree API: empero-ai/Qwen3.8-35B-A3B-Distill-GGUF file Qwen3.8-35B-A3B-Q4_K_M.gguf, 21713462944 bytes. SHA256 196103269085bc54c9b8f49ed21e9f53e1b56b465e8b796c6d8e31e06f63cfa5. The GGUF embeds tokenizer.chat_template (tool_call, function=, parameter=, preserve_thinking, enable_thinking, and a think block). That is the Qwen3.6 tool-call format. The embedded template does not use the {% generation %} wrapper from the official Qwen3.6 jinja; --jinja still applies it. GGUF metadata sampling is temperature 1.0, top-k 20, top-p 0.95 (the converter default for temperature). The model card and the GGUF README both prescribe temperature 0.6, top-p 0.95, top-k 20, which is what quality already sends, so this profile does not change sampling. Thinking stays on: the generation prompt opens a think block unless enable_thinking is false, and this profile does not pass that. Flags, context, n-cpu-moe, KV types, and harness budgets match quality. block_count 41 includes nextn_predict_layers 1. Download with scripts/download-models.ps1 -Models distill, or: hf download empero-ai/Qwen3.8-35B-A3B-Distill-GGUF Qwen3.8-35B-A3B-Q4_K_M.gguf --local-dir runtime\\models"
     },
     "day": {
       "role": "fast",

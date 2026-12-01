@@ -70,8 +70,6 @@ from local_agent.prompts import (
     test_first_repair_prompt,
 )
 from local_agent.steps import (
-    STEP_ATTEMPTS,
-    STEP_FIX_ROUNDS,
     Step,
     StepSettings,
     commands_match,
@@ -198,6 +196,8 @@ class TaskSpec:
     max_steps: int | None = None
     step_turns: int | None = None
     step_replans: int | None = None
+    step_attempts: int | None = None
+    step_fix_rounds: int | None = None
     # None means unset. API lookup is on unless the task, AGENTS.md, or the
     # profile turns it off. The budget is characters in one lookup result.
     api_lookup: bool | None = None
@@ -283,6 +283,8 @@ def parse_task(text: str, path: Path | None = None) -> TaskSpec:
         max_steps=_optional_int(meta, "max_steps"),
         step_turns=_optional_int(meta, "step_turns"),
         step_replans=_optional_int(meta, "step_replans"),
+        step_attempts=_optional_int(meta, "step_attempts"),
+        step_fix_rounds=_optional_int(meta, "step_fix_rounds"),
         api_lookup=_optional_bool(meta, "api_lookup"),
         api_lookup_budget=_optional_int(meta, "api_lookup_budget"),
         memory_min_available_mb=_optional_int(meta, "memory_min_available_mb"),
@@ -501,6 +503,10 @@ def apply_project_defaults(task: TaskSpec, project: Path) -> TaskSpec:
         task.step_turns = _optional_int(meta, "step_turns")
     if task.step_replans is None and "step_replans" in meta:
         task.step_replans = _optional_int(meta, "step_replans")
+    if task.step_attempts is None and "step_attempts" in meta:
+        task.step_attempts = _optional_int(meta, "step_attempts")
+    if task.step_fix_rounds is None and "step_fix_rounds" in meta:
+        task.step_fix_rounds = _optional_int(meta, "step_fix_rounds")
     if task.api_lookup is None and "api_lookup" in meta:
         task.api_lookup = _optional_bool(meta, "api_lookup")
     if task.api_lookup_budget is None and "api_lookup_budget" in meta:
@@ -642,10 +648,14 @@ def run_overnight(
             task.max_steps,
             task.step_turns,
             task.step_replans,
+            task.step_attempts,
+            task.step_fix_rounds,
             profile_enabled=profile.steps,
             profile_max_steps=profile.max_steps,
             profile_step_turns=profile.step_turns,
             profile_replans=profile.step_replans,
+            profile_attempts=profile.step_attempts,
+            profile_fix_rounds=profile.step_fix_rounds,
         )
         api_settings = resolve_api_lookup_settings(
             task.api_lookup,
@@ -1170,7 +1180,7 @@ def run_overnight(
             report_status = stop_status
         else:
             report_status = "review_failed"
-        # A step that failed twice, and whose replan also failed, is not a pass
+        # A step that used up its attempts, and whose replan also failed, is not a pass
         # even when a later restore makes a weak test command look green.
         # A kept tree that really passes the task checks and the review can
         # still finish as passed: the failed step was not required.
@@ -1309,8 +1319,8 @@ def _run_step_loop(
 ) -> StepLoopResult:
     """Break the plan into steps. Each step is a fresh implement and fix loop.
 
-    A step that passes is snapshotted. Two failed attempts replan the remainder
-    once (or `settings.replans` times). The next failure stops the task. An
+    A step that passes is snapshotted. `settings.attempts` failed attempts
+    replan the remainder (`settings.replans` times). The next failure stops the task. An
     unparseable breakdown returns engaged=False so the caller uses one implement
     phase.
     """
@@ -1395,7 +1405,7 @@ def _run_step_loop(
             replan_note = " No replan was left."
         kept = " Rolled back to the last good step." if completed else ""
         note = (
-            f"Step {failed.index} failed {STEP_ATTEMPTS} times after its fix rounds."
+            f"Step {failed.index} failed {settings.attempts} times after its fix rounds."
             f"{replan_note}{kept} "
             "The task stopped instead of looping.\n"
             + shrink_text(output, 2000)
@@ -1434,7 +1444,7 @@ def _run_step_loop(
         focus = [*recent, *step.files]
         last_output = ""
         passed_step = False
-        for attempt in range(1, STEP_ATTEMPTS + 1):
+        for attempt in range(1, settings.attempts + 1):
             if time.monotonic() >= deadline:
                 return finish_time(last_output)
             require_memory("step")
@@ -1520,6 +1530,7 @@ def _run_step_loop(
                 ),
                 output=shrink_text(last_output, 4000),
                 max_steps=settings.max_steps,
+                attempts=settings.attempts,
             ),
             allowed=_read_tools(workspace),
             max_turns=max(1, min(4, max_plan_turns)),
@@ -1595,7 +1606,12 @@ def _run_step_attempt(
     use_suite = (not verify_command) or commands_match(verify_command, test_command)
     paths = tuple(dict.fromkeys((*work_guard.plan_paths, *step.files)))
     guard = replace(work_guard, plan_paths=paths)
-    phase = f"step-{step.index}" if attempt == 1 else f"step-{step.index}-retry"
+    if attempt <= 1:
+        phase = f"step-{step.index}"
+    elif attempt == 2:
+        phase = f"step-{step.index}-retry"
+    else:
+        phase = f"step-{step.index}-retry-{attempt}"
     if time.monotonic() >= deadline:
         return "time_budget", previous_failure
     implement = _run_phase(
@@ -1628,7 +1644,7 @@ def _run_step_attempt(
     ok, output = _run_step_gate(project, task, step, test_command, lint_command, use_suite, logger)
     if ok:
         return "passed", output
-    for fix_round in range(1, STEP_FIX_ROUNDS + 1):
+    for fix_round in range(1, settings.fix_rounds + 1):
         if time.monotonic() >= deadline:
             return "time_budget", output
         fix_phase = f"{phase}-fix-{fix_round}"
